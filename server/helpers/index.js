@@ -33,7 +33,9 @@ const getModelPopulationAttributes = (model) => {
   return model.attributes;
 };
 
-const getFullPopulateObject = (modelUid, maxDepth = 20, ignore) => {
+// ignore: attribute keys and collection names from the request
+// visited: collection names already populated on the current path
+const getFullPopulateObject = (modelUid, maxDepth = 20, ignore = [], visited = []) => {
   if (maxDepth <= 1) {
     return true;
   }
@@ -46,18 +48,17 @@ const getFullPopulateObject = (modelUid, maxDepth = 20, ignore) => {
 
   const populate = {};
   const model = strapi.getModel(modelUid);
-  if (ignore && !ignore.includes(model.collectionName))
-    ignore.push(model.collectionName);
+  const path = [...visited, model.collectionName];
   for (const [key, value] of Object.entries(
     getModelPopulationAttributes(model)
   )) {
-    if (ignore?.includes(key) || value.private === true) continue;
+    if (ignore.includes(key) || value.private === true) continue;
     if (value) {
       if (value.type === "component") {
-        populate[key] = getFullPopulateObject(value.component, maxDepth - 1, [...ignore]);
+        populate[key] = getFullPopulateObject(value.component, maxDepth - 1, ignore, path);
       } else if (value.type === "dynamiczone") {
         const dynamicPopulate = value.components.reduce((prev, cur) => {
-          const curPopulate = getFullPopulateObject(cur, maxDepth - 1, [...ignore]);
+          const curPopulate = getFullPopulateObject(cur, maxDepth - 1, ignore, path);
           return curPopulate === undefined ? prev : deepAssign(prev, { [cur]: curPopulate });
         }, {});
         populate[key] = isEmpty(dynamicPopulate) ? true : { on: dynamicPopulate };
@@ -65,14 +66,16 @@ const getFullPopulateObject = (modelUid, maxDepth = 20, ignore) => {
         if (key === "localizations") {
           populate[key] = true;
         } else {
-          if (ignore?.includes(strapi.getModel(value.target).collectionName)) {
+          const { collectionName } = strapi.getModel(value.target);
+          if (path.includes(collectionName) || ignore.includes(collectionName)) {
             populate[key] = true;
             continue;
           }
           const relationPopulate = getFullPopulateObject(
             value.target,
             maxDepth - 1,
-            [...ignore]
+            ignore,
+            path
           );
           if (relationPopulate) {
             populate[key] = relationPopulate;
